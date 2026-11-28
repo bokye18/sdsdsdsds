@@ -1,0 +1,34 @@
+name: Build Erwaris OS 1.0 Strata ISO
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-24.04
+    steps:
+      
+name: Checkout repository
+      uses: actions/checkout@v4
+
+      
+name: Free extra disk space on runner
+      run: |
+        sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android || true
+        df -h
+
+      
+name: Build Erwaris OS 1.0 Strata Bootable ISO
+      run: sudo bash ErwarisOS_ISO_Olustur_Linux.sh
+
+      
+name: Upload Bootable Erwaris OS ISO
+      uses: actions/upload-artifact@v4
+      with:
+        name: erwaris-os-1.0-amd64-iso
+        path: |
+          erwaris-os-1.0-amd64.iso
+          erwaris-os-1.0-amd64.iso.sha256
+        retention-days: 30
