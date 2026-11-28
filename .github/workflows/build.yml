@@ -1,32 +1,59 @@
-name: Build Erwaris OS 1.0 Strata ISO
+name: Build Erwaris OS 1.0 Strata ISO & Live OTA Release
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [ main ]
+    paths:
+      - 'ErwarisOS_ISO_Olustur_Linux.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
-  build-iso:
+  build-iso-and-ota:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Free extra disk space on runner
+      - name: Extract OTA Update Bundle & Manifest from Builder
+        id: ota
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android || true
-          df -h
+          mkdir -p /tmp/erwaris-ota-src ota-out
+          PAYLOAD_LINE=$(awk '/^__ERWARIS_TAR_GZ_PAYLOAD__$/{print NR + 1; exit 0;}' ErwarisOS_ISO_Olustur_Linux.sh)
+          tail -n +"${PAYLOAD_LINE}" ErwarisOS_ISO_Olustur_Linux.sh | tar -xz -C /tmp/erwaris-ota-src
+          VER=$(python3 -c "import sys; sys.path.insert(0, '/tmp/erwaris-ota-src'); import erwaris_os; print(erwaris_os.__version__)")
+          TAG="v${VER}-r${GITHUB_RUN_NUMBER}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          python3 /tmp/erwaris-ota-src/iso-builder/build_ota_package.py \
+            --out "${PWD}/ota-out" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --tag "${TAG}"
 
-      - name: Build Erwaris OS 1.0 Strata Bootable ISO
-        run: sudo bash ErwarisOS_ISO_Olustur_Linux.sh
+      - name: Build Bootable x86_64 UEFI+BIOS ISO
+        run: |
+          chmod +x ErwarisOS_ISO_Olustur_Linux.sh
+          sudo bash ErwarisOS_ISO_Olustur_Linux.sh
 
-      - name: Upload Bootable Erwaris OS ISO
+      - name: Upload ISO Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: erwaris-os-1.0-amd64-iso
+          name: erwaris-os-1.0-strata-iso
           path: |
             erwaris-os-1.0-amd64.iso
             erwaris-os-1.0-amd64.iso.sha256
-          retention-days: 30
+
+      - name: Publish Live OTA Update Release (GitHub Releases)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.ota.outputs.tag }}"
+          gh release create "${TAG}" \
+            ota-out/erwaris-manifest.json \
+            ota-out/erwaris-update-*.tar.gz \
+            erwaris-os-1.0-amd64.iso.sha256 \
+            --title "Erwaris OS ${{ steps.ota.outputs.version }} Strata (${TAG})" \
+            --notes "Canli OTA guncellemesi yayinlandi! Kurulu tum Erwaris OS sistemleri otomatik bildirim alacaktir." \
+            --latest
